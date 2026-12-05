@@ -93,6 +93,10 @@ def detect(data: bytes) -> Detection | None:
     size = len(data)
     if data.startswith(_GME_MAGIC) and size >= _GME_HEADER + CARD_SIZE:
         return Detection(Kind.CARD, CardFormat.GME)
+    if (data.startswith(_GME_MAGIC) and size > _GME_HEADER + BLOCK_SIZE
+            and (size - _GME_HEADER) % BLOCK_SIZE == 0
+            and data[_GME_HEADER:_GME_HEADER + 2] == b"MC"):
+        return Detection(Kind.CARD, CardFormat.GME)  # GME cut short (seen in downloads)
     if size == _GME_HEADER + CARD_SIZE and data[_GME_HEADER:_GME_HEADER + 2] == b"MC":
         return Detection(Kind.CARD, CardFormat.GME)  # GME with a damaged header
     if data.startswith(_VGS_MAGIC) and size >= _VGS_HEADER + CARD_SIZE:
@@ -124,7 +128,10 @@ def read_card(data: bytes) -> tuple[MemoryCard, CardFormat]:
     if fmt is CardFormat.RAW:
         return MemoryCard(data[:CARD_SIZE]), fmt
     if fmt is CardFormat.GME:
-        card = MemoryCard(data[_GME_HEADER:_GME_HEADER + CARD_SIZE])
+        body = data[_GME_HEADER:_GME_HEADER + CARD_SIZE]
+        missing = (CARD_SIZE - len(body)) // BLOCK_SIZE
+        card = MemoryCard(body + bytes(CARD_SIZE - len(body)))
+        card.missing_blocks = missing
         if data.startswith(_GME_MAGIC):
             for slot in range(15):
                 start = _GME_COMMENTS + slot * _GME_COMMENT_SIZE

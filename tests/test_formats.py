@@ -107,3 +107,21 @@ def test_suggested_filenames_are_windows_safe():
     save = make_save("BASLUS-00594:FF7?")
     assert suggested_filename(save, SaveFormat.MCS) == "BASLUS-00594_FF7_.mcs"
     assert suggested_filename(save, SaveFormat.RAW) == "BASLUS-00594_FF7_"
+
+
+def test_truncated_gme_is_accepted_and_flagged():
+    card = MemoryCard.blank()
+    card.add_save(make_save("BASLUS-00594FF7"))
+    data = write_card(card, CardFormat.GME)[:-8192]  # last block missing
+    again, fmt = read_card(data)
+    assert fmt is CardFormat.GME and again.missing_blocks == 1
+    assert again.saves()[0].problem is None
+    assert any("cut short" in p for p in again.problems())
+
+
+def test_truncated_gme_flags_saves_in_missing_blocks():
+    card = MemoryCard.blank()
+    card.add_save(make_save("BASLUS-00001AAAA", blocks=15))
+    data = write_card(card, CardFormat.GME)[:-8192]
+    again, _ = read_card(data)
+    assert again.saves()[0].problem is not None

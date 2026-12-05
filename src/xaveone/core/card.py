@@ -180,6 +180,9 @@ class MemoryCard:
         # DexDrive (.gme) comments, keyed by slot. Kept so they survive a
         # round trip through formats that support them.
         self.comments: dict[int, str] = {}
+        # Blocks missing at the end of a file that was cut short (filled
+        # with zeros in memory). Saves that reach them are flagged.
+        self.missing_blocks = 0
 
     @classmethod
     def blank(cls) -> "MemoryCard":
@@ -277,6 +280,10 @@ class MemoryCard:
             problem = (
                 f"directory says {expected_blocks} blocks but the chain has {len(slots)}"
             )
+        if problem is None and self.missing_blocks:
+            first_missing = SLOT_COUNT - self.missing_blocks
+            if any(s >= first_missing for s in slots):
+                problem = "part of this save was missing from the file"
         filename = head.filename if head.filename else f"UNNAMED{first:02d}"
         data = b"".join(self.block_data(s) for s in slots)
         try:
@@ -439,6 +446,10 @@ class MemoryCard:
         found: list[str] = []
         if not self.has_header:
             found.append("card header is missing (no 'MC')")
+        if self.missing_blocks:
+            found.append(
+                f"the file was cut short: the last {self.missing_blocks} block(s) were missing"
+            )
         claimed: dict[int, int] = {}
         for entry in self.entries():
             if not entry.checksum_ok:
