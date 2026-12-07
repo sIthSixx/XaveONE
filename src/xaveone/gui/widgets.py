@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
     QGridLayout,
+    QHeaderView,
     QLabel,
     QSizePolicy,
     QTreeWidget,
@@ -262,7 +263,7 @@ class SourceTree(QTreeWidget):
         self.header().setStretchLastSection(False)
         self.setColumnWidth(1, 44)
         self.setColumnWidth(2, 54)
-        self.header().setSectionResizeMode(0, self.header().ResizeMode.Stretch)
+        self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def add_group(self, label: str, ref: CardRef | None, saves: list[Save],
@@ -304,8 +305,8 @@ class SourceTree(QTreeWidget):
             children = [item.child(i) for i in range(item.childCount())] or [item]
             for child in children:
                 save = child.data(0, SAVE_ROLE)
-                if isinstance(save, Save) and id(child) not in seen:
-                    seen.add(id(child))
+                if isinstance(save, Save) and id(save) not in seen:
+                    seen.add(id(save))
                     found.append(save)
         return found
 

@@ -26,6 +26,7 @@ def _windows_drives() -> list[Drive]:
     import ctypes
 
     kernel = ctypes.windll.kernel32
+    kernel.SetErrorMode(0x0001)  # no "insert a disk" pop-ups for empty readers
     mask = kernel.GetLogicalDrives()
     drives: list[Drive] = []
     for index, letter in enumerate(string.ascii_uppercase):
