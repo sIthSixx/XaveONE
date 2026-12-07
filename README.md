@@ -4,7 +4,9 @@
 
 **EN** · Move your PlayStation 1 saves from emulators to your real console, and back, in a few clicks and without knowing anything about file formats.
 
-> Estado / Status: **en desarrollo / in development (0.1.0.dev0)**. Todavía no hay versión para usuarios. / No user release yet.
+> Estado / Status: **build de prueba 0.1.0 (prueba 1)** — interfaz gráfica completa, en pruebas con consola real. / Test build, being tested on real hardware.
+>
+> `XaveONE.exe` se genera solo en GitHub Actions → *build-windows* → *Artifacts*.
 
 ---
 
@@ -29,7 +31,13 @@
 | Partida suelta | Cruda (nombre tipo `BASLUS-00594…`) | ✓ | ✓ |
 | Partida suelta | PS3 (.psv) | ✓ | más adelante en 1.0 |
 
-### Probarlo ahora (línea de comandos)
+### Abrir la interfaz desde el código
+```
+pip install -e ".[gui]"
+python -m xaveone.gui
+```
+
+### Línea de comandos
 Requiere Python 3.11 o superior.
 ```
 pip install -e .
