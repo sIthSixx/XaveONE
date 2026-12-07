@@ -4,9 +4,12 @@
 
 **EN** · Move your PlayStation 1 saves from emulators to your real console, and back, in a few clicks and without knowing anything about file formats.
 
-> Estado / Status: **build de prueba 0.1.0 (prueba 1)** — interfaz gráfica completa, en pruebas con consola real. / Test build, being tested on real hardware.
->
-> `XaveONE.exe` se genera solo en GitHub Actions → *build-windows* → *Artifacts*.
+> Estado / Status: **0.7.0** (en desarrollo / in development). La 1.0 llegará con más funciones. / 1.0 will come with more features.
+
+### Descargar / Download
+En [Releases](https://github.com/sIthSixx/XaveONE/releases), cada versión trae / every version comes with:
+- `XaveONE_vX.Y.Z_Installer.exe` — instalador (sin permisos de administrador / no admin rights needed).
+- `XaveONE_vX.Y.Z_Portable.zip` — versión portable: descomprime y abre `XaveONE.exe`; tus datos quedan en `XaveONE-data` junto al programa. / unzip and open `XaveONE.exe`; your data stays in `XaveONE-data` next to it.
 
 ---
 
@@ -18,6 +21,8 @@
 - Reconoce cada archivo por su contenido, no por su extensión: `.MCR`, `.mcd`, `.srm`… son lo mismo.
 - Convierte entre formatos de tarjeta completa y de partida suelta.
 - Nunca pierde una partida: copia de seguridad antes de cada escritura y verificación después.
+- Expulsa la memory card con seguridad desde el propio programa.
+- Se actualiza solo: cuando hay una versión nueva aparece un aviso con el botón **Actualizar** (en la versión instalada descarga e instala; en la portable abre la página de la versión). Se puede desactivar en el menú **⋯**.
 
 ### Formatos
 | Tipo | Formato | Leer | Escribir |
@@ -46,7 +51,7 @@ xaveone-cli shelf E:\                       # tus tarjetas N.MCR
 xaveone-cli send shared_card_1.mcd E:\ --dry-run   # ver el plan sin escribir
 xaveone-cli send shared_card_1.mcd E:\      # pasar a la consola
 ```
-Las copias de seguridad quedan en `%APPDATA%\XaveONE\backups`.
+Las copias de seguridad quedan en `%APPDATA%\XaveONE\backups` (en la portable, en `XaveONE-data\backups`).
 
 **Importante:** nunca conectes la memory card al PC y a la consola a la vez. Hazlo todo con la consola apagada.
 
@@ -60,6 +65,8 @@ Las copias de seguridad quedan en `%APPDATA%\XaveONE\backups`.
 - Recognises every file by its content, not its extension.
 - Converts between full-card and single-save formats.
 - Never loses a save: backup before every write, verification after.
+- Safely ejects the memory card from inside the program.
+- Updates itself: when a new version is out, a banner with an **Update** button appears (the installed copy downloads and installs it; the portable copy opens the release page). It can be turned off in the **⋯** menu.
 
 ### Try it now (command line)
 Requires Python 3.11+. See the Spanish section for commands; they are the same.
@@ -73,6 +80,7 @@ Requires Python 3.11+. See the Spanish section for commands; they are the same.
 pip install -e ".[dev]"
 pytest
 ```
+Compilar / build (Windows): `.\packaging\build.ps1` → `dist\XaveONE\XaveONE.exe`; con / with `-Installer` (Inno Setup) también el instalador y el zip portable en `Output\`.
 Estructura / layout: `src/xaveone/core` (tarjeta y formatos, sin interfaz), `devices` (conectores), `services` (copias, transferencias), `cli.py`. La especificación de formatos está en [docs/FORMATS.md](docs/FORMATS.md).
 
 ## Autor / Author

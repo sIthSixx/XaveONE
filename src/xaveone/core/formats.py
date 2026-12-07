@@ -276,8 +276,15 @@ class Opened:
     save: Save | None = None
 
 
+# Biggest file that can be a card or a save: a 15-block save in a PS3 .psv
+# or a card with a header. Anything larger is not read into memory.
+MAX_FILE_SIZE = 256 * 1024
+
+
 def open_file(path: str | Path) -> Opened:
     path = Path(path)
+    if path.stat().st_size > MAX_FILE_SIZE:
+        raise UnknownFormatError(f"{path.name} is not a format XaveONE knows", path=str(path))
     data = path.read_bytes()
     found = detect(data)
     if found is None:

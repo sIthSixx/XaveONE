@@ -30,6 +30,9 @@ def app_data_dir() -> Path:
     override = os.environ.get("XAVEONE_DATA_DIR")
     if override:
         return Path(override)
+    portable = portable_data_dir()
+    if portable is not None:
+        return portable
     if sys.platform == "win32":
         base = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming"))
     elif sys.platform == "darwin":
@@ -37,6 +40,16 @@ def app_data_dir() -> Path:
     else:
         base = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share"))
     return base / APP_NAME
+
+
+def portable_data_dir() -> Path | None:
+    """Data folder of the portable copy (``portable.txt`` next to the .exe)."""
+    if not getattr(sys, "frozen", False):
+        return None
+    folder = Path(sys.executable).parent
+    if (folder / "portable.txt").exists():
+        return folder / f"{APP_NAME}-data"
+    return None
 
 
 def sha256(data: bytes) -> str:

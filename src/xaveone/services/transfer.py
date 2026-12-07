@@ -14,6 +14,7 @@ from enum import Enum
 from pathlib import Path
 
 from ..core.card import MemoryCard
+from ..core.errors import CardFullError, XaveError
 from ..core.formats import CardFormat, read_card, write_card
 from ..core.save import Save
 from ..devices.multicard import MultiCardDevice
@@ -39,6 +40,8 @@ class TransferPlan:
     new_cards: list[int] = field(default_factory=list)
     # cards where deleted (recoverable) saves will be overwritten
     reuses_deleted: set[int] = field(default_factory=set)
+    # cards on the device that could not be read and were left alone
+    unreadable: list[int] = field(default_factory=list)
 
     @property
     def cards_touched(self) -> list[int]:
@@ -55,8 +58,15 @@ def plan_transfer(device: MultiCardDevice, saves: list[Save],
                   duplicate: Duplicate = Duplicate.SKIP) -> TransferPlan:
     """Decide where each save goes without writing anything."""
     plan = TransferPlan()
-    cards: dict[int, MemoryCard] = {c.number: device.load(c.number)
-                                    for c in device.cards() if c.size_ok}
+    cards: dict[int, MemoryCard] = {}
+    for shelf_card in device.cards():
+        if not shelf_card.size_ok:
+            continue
+        try:
+            cards[shelf_card.number] = device.load(shelf_card.number)
+        except (OSError, XaveError):
+            # Unreadable or unformatted card: never write into it.
+            plan.unreadable.append(shelf_card.number)
     order = sorted(cards)
     if preferred is not None and preferred in cards:
         order.remove(preferred)
@@ -73,7 +83,12 @@ def plan_transfer(device: MultiCardDevice, saves: list[Save],
                     plan.skipped.append((save, number))
                     target = -1
                     break
-                cards[number].replace_save(save)
+                try:
+                    cards[number].replace_save(save)
+                except CardFullError:
+                    # The new version does not fit where the old one is: keep the
+                    # old one and place the new one like any other save.
+                    break
                 target, replaces = number, True
                 break
         if target == -1:

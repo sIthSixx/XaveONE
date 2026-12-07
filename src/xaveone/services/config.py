@@ -21,6 +21,7 @@ class Settings:
     # device key -> {card number (as text) -> friendly name}
     card_names: dict[str, dict[str, str]] = field(default_factory=dict)
     last_folder: str = ""
+    check_updates: bool = True
 
     # -- names ---------------------------------------------------------------
     def card_name(self, device: str, number: int) -> str:

@@ -18,8 +18,12 @@ from pathlib import Path
 
 from ..core.card import CARD_SIZE
 from ..core.formats import Kind, detect
+from ..core.save import BLOCK_SIZE
 
 _MAX_CARD_FILE = CARD_SIZE + 0x1000  # largest container we accept (GME)
+# GME files downloaded from the internet are often cut short, so smaller
+# files are read too; the content decides what they are.
+_MIN_CARD_FILE = 2 * BLOCK_SIZE
 _MAX_FILES_PER_FOLDER = 400
 
 
@@ -112,7 +116,7 @@ def scan_folder(emulator: str, folder: Path) -> list[EmulatorCard]:
         return cards
     for item in entries:
         try:
-            if not item.is_file() or not CARD_SIZE <= item.stat().st_size <= _MAX_CARD_FILE:
+            if not item.is_file() or not _MIN_CARD_FILE <= item.stat().st_size <= _MAX_CARD_FILE:
                 continue
             with open(item, "rb") as handle:
                 data = handle.read(_MAX_CARD_FILE + 1)
@@ -142,8 +146,11 @@ def find_emulator_cards(extra_folders: list[str] | None = None) -> list[Emulator
 
 
 def emulator_name(key: str) -> str:
+    """Display name of an emulator; "" for a folder the user added by hand."""
     info = EMULATORS.get(key)
-    return info.name if info and info.name else key
+    if info is None:
+        return key
+    return info.name
 
 
 def running_emulators() -> list[str]:

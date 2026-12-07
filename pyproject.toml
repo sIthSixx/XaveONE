@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xaveone"
-version = "0.1.0.dev1"
+version = "0.7.0"
 description = "XaveONE — PS1 Save Bridge Tool: move PlayStation 1 saves between emulators and real memory cards."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -25,6 +25,9 @@ xaveone = "xaveone.gui.app:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"xaveone.gui" = ["resources/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

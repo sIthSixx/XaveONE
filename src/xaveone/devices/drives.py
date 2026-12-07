@@ -77,6 +77,47 @@ def find_memory_cards() -> list[Drive]:
     return found
 
 
+# Vendor ids some memory cards report over USB -> name shown to the user.
+_KNOWN_VENDORS = {
+    "PICOMC": "PicoMemcard+",  # BitFunx PSxMemCard and other PicoMemcard+ based cards
+}
+
+
+def drive_brand(drive_root: Path) -> str:
+    """Brand the USB device reports for this drive ("" if it says nothing).
+
+    The BitFunx PSxMemCard reports vendor "PICOMC" (PicoMemcard+ firmware).
+    Its USB serial number is the same on every unit, so XaveONE recognises a
+    card by its volume serial number instead.
+    """
+    if sys.platform != "win32":
+        return ""
+    try:
+        from . import _win_eject
+        device_id = _win_eject.disk_id(str(drive_root)[:2])
+    except Exception:
+        return ""
+    return brand_from_device_id(device_id)
+
+
+def brand_from_device_id(device_id: str) -> str:
+    """Brand from a Windows disk id; "" when it says nothing useful."""
+    # USBSTOR\DISK&VEN_PICOMC&PROD_MASS_STORAGE&REV_1.0\<instance>
+    parts = device_id.split("\\")
+    fields: dict[str, str] = {}
+    if len(parts) >= 2:
+        for part in parts[1].split("&"):
+            key, _, value = part.partition("_")
+            fields[key] = value
+    vendor = fields.get("VEN", "").strip()
+    if not vendor:
+        return ""
+    if vendor.upper() in _KNOWN_VENDORS:
+        return _KNOWN_VENDORS[vendor.upper()]
+    product = fields.get("PROD", "").replace("_", " ").strip()
+    return f"{vendor} {product}".strip().title()
+
+
 def folder_key(path: Path) -> str:
     for drive in removable_drives():
         if Path(path).resolve() == drive.root.resolve():
@@ -84,26 +125,32 @@ def folder_key(path: Path) -> str:
     return f"path-{Path(path).resolve()}"
 
 
-def eject(drive_root: Path) -> bool:
-    """Ask the system to eject the drive. True if it seems to have worked."""
+@dataclass(frozen=True)
+class EjectResult:
+    ok: bool
+    # Why Windows refused, when it says: "open_files" (a program still has a
+    # file open on the card), "busy", or "" when unknown.
+    reason: str = ""
+    # Name Windows gave for what blocked it (a program or device), if any.
+    blocker: str = ""
+
+
+def eject(drive_root: Path) -> EjectResult:
+    """Safely remove the drive, like "Safely Remove Hardware" in the tray.
+
+    Everything waiting to be written is flushed first. The call blocks for a
+    few seconds at most, so the interface runs it outside the main thread.
+    """
     if sys.platform == "win32":
-        letter = str(drive_root)[:2]
-        script = (
-            "$s=New-Object -ComObject Shell.Application;"
-            f"$s.Namespace(17).ParseName('{letter}').InvokeVerb('Eject')"
-        )
         try:
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", script],
-                capture_output=True, timeout=20,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-        except (OSError, subprocess.SubprocessError):
-            return False
-        return not Path(drive_root).exists()
+            from . import _win_eject
+            return _win_eject.eject(str(drive_root)[:2])
+        except Exception as error:  # pragma: no cover - depends on the PC
+            return EjectResult(False, "", str(error))
     command = ["diskutil", "eject", str(drive_root)] if sys.platform == "darwin" \
         else ["udisksctl", "unmount", "-b", str(drive_root)]
     try:
-        return subprocess.run(command, capture_output=True, timeout=20).returncode == 0
+        ok = subprocess.run(command, capture_output=True, timeout=20).returncode == 0
     except (OSError, subprocess.SubprocessError):
-        return False
+        ok = False
+    return EjectResult(ok)

@@ -183,3 +183,7 @@ cython_debug/
 CLAUDE.md
 .claude/
 docs-local/
+
+# XaveONE builds
+Output/
+packaging/xaveone.ico

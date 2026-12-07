@@ -8,8 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPixmap
+from PySide6.QtCore import QObject, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QFrame,
@@ -17,6 +17,9 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QLabel,
     QSizePolicy,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -26,7 +29,7 @@ from PySide6.QtWidgets import (
 from ..core.card import SLOT_COUNT, CardSave, MemoryCard
 from ..core.save import Save
 from ..i18n import tr
-from . import theme
+from . import icons, theme
 
 SAVE_ROLE = Qt.UserRole
 CARD_ROLE = Qt.UserRole + 1
@@ -49,13 +52,40 @@ def icon_pixmaps(save: Save, size: int) -> list[QPixmap]:
     return pixmaps
 
 
+class ElidedLabel(QLabel):
+    """One line of text that shrinks with "…" instead of pushing the layout; full text on hover."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._full = ""
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setText(text)
+
+    def setText(self, text: str) -> None:  # noqa: N802 (Qt naming)
+        self._full = text
+        self.setToolTip(text if text else "")
+        self._elide()
+
+    def text(self) -> str:  # noqa: D102
+        return self._full
+
+    def resizeEvent(self, event) -> None:  # noqa: N802
+        super().resizeEvent(event)
+        self._elide()
+
+    def _elide(self) -> None:
+        shown = self.fontMetrics().elidedText(self._full, Qt.ElideRight, max(0, self.width() - 2))
+        QLabel.setText(self, shown)
+
+
 class IconClock(QObject):
     """One timer for every animated icon, like the console's slow blink."""
 
     tick = Signal(int)
 
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
         self._frame = 0
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._advance)
@@ -96,18 +126,18 @@ class BlockCell(QFrame):
         super().__init__()
         self.slot = slot
         self.setObjectName("blockCell")
-        self.setFixedSize(88, 92)
+        self.setMinimumSize(80, 86)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setCursor(Qt.PointingHandCursor)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setContentsMargins(5, 4, 5, 5)
         layout.setSpacing(2)
         self.number = QLabel(f"{slot + 1:02d}")
         self.number.setObjectName("blockNumber")
         self.icon = AnimatedIcon(clock, 48)
         self.caption = QLabel("")
-        self.caption.setObjectName("muted")
+        self.caption.setObjectName("blockCaption")
         self.caption.setAlignment(Qt.AlignCenter)
-        self.caption.setStyleSheet("font-size: 8pt;")
         layout.addWidget(self.number, 0, Qt.AlignLeft)
         layout.addWidget(self.icon, 0, Qt.AlignCenter)
         layout.addWidget(self.caption, 0, Qt.AlignCenter)
@@ -147,6 +177,7 @@ class BlockGrid(QWidget):
         grid.setSpacing(8)
         grid.setContentsMargins(0, 0, 0, 0)
         self.cells = [BlockCell(slot, clock) for slot in range(SLOT_COUNT)]
+        self.setMinimumHeight(3 * 86 + 2 * 8)
         for slot, cell in enumerate(self.cells):
             grid.addWidget(cell, slot // 5, slot % 5)
             cell.clicked.connect(self._on_click)
@@ -175,12 +206,13 @@ class BlockGrid(QWidget):
             title = item.save.title or item.save.filename
             tip = f"{title}\n{item.save.filename}"
             if item.deleted:
-                cell.set_state("deleted", item.save, tr("card.show_deleted"), tip)
+                cell.set_state("deleted", item.save, tr("card.deleted_caption"), tip)
             elif cell.slot == item.first_slot:
-                short = title if len(title) <= 12 else title[:11] + "…"
+                short = title if len(title) <= 13 else title[:12] + "…"
                 cell.set_state("used", item.save, short, tip)
             else:
-                cell.set_state("linked", None, "⋯", tip)
+                part = item.slots.index(cell.slot) + 1
+                cell.set_state("linked", None, tr("card.linked_caption", n=part, total=len(item.slots)), tip)
         self._refresh_selection()
 
     def _on_click(self, slot: int, ctrl: bool) -> None:
@@ -256,13 +288,14 @@ class SourceTree(QTreeWidget):
         self.setHeaderHidden(True)
         self.setRootIsDecorated(True)
         self.setIconSize(QSize(32, 32))
+        self.setIndentation(14)
         self.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.setDragEnabled(True)
         self.setDragDropMode(QAbstractItemView.DragOnly)
         self.setUniformRowHeights(False)
         self.header().setStretchLastSection(False)
-        self.setColumnWidth(1, 44)
-        self.setColumnWidth(2, 54)
+        self.setColumnWidth(1, 34)
+        self.setColumnWidth(2, 48)
         self.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
@@ -287,7 +320,7 @@ class SourceTree(QTreeWidget):
     @staticmethod
     def save_item(save: Save) -> QTreeWidgetItem:
         title = save.title or save.filename
-        item = QTreeWidgetItem([title, region_text(save), f"{save.block_count} bl"])
+        item = QTreeWidgetItem([title, region_text(save), tr("blocks.short", n=save.block_count)])
         item.setIcon(0, QIcon(icon_pixmaps(save, 32)[0]))
         item.setToolTip(0, f"{title}\n{save.filename}")
         item.setData(0, SAVE_ROLE, save)
@@ -330,12 +363,23 @@ class DropZone(QFrame):
         self.setObjectName("dropZone")
         self.setAcceptDrops(True)
         self.setCursor(Qt.PointingHandCursor)
-        self.setMinimumHeight(110)
+        self.setMinimumHeight(112)
         layout = QVBoxLayout(self)
+        layout.setSpacing(4)
+        layout.addStretch(1)
+        glyph = QLabel()
+        glyph.setPixmap(icons.pixmap("download", theme.CYAN, 26))
+        glyph.setAlignment(Qt.AlignCenter)
+        layout.addWidget(glyph)
+        title = QLabel(tr("source.drop_title"))
+        title.setObjectName("dropTitle")
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
         self.label = QLabel(tr("source.drop_here"))
         self.label.setAlignment(Qt.AlignCenter)
-        self.label.setObjectName("muted")
+        self.label.setObjectName("hint")
         layout.addWidget(self.label)
+        layout.addStretch(1)
 
     def _hover(self, on: bool) -> None:
         self.setProperty("hover", "true" if on else "false")
@@ -359,3 +403,80 @@ class DropZone(QFrame):
         if paths:
             event.acceptProposedAction()
             self.files_dropped.emit(paths)
+
+
+# -- shelf ------------------------------------------------------------------------
+SHELF_ROLE = Qt.UserRole + 10
+
+
+@dataclass
+class ShelfEntry:
+    """What the shelf shows for one N.MCR card."""
+
+    number: int
+    title: str
+    file: str
+    used: list[bool]  # 15 flags, one per block
+    readable: bool = True
+
+    @property
+    def free(self) -> int:
+        return self.used.count(False)
+
+
+class ShelfDelegate(QStyledItemDelegate):
+    """Paints each card of the shelf: name, file, and its 15 blocks as a bar."""
+
+    HEIGHT = 68
+
+    def sizeHint(self, option, index) -> QSize:  # noqa: N802
+        return QSize(option.rect.width(), self.HEIGHT)
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index) -> None:
+        entry = index.data(SHELF_ROLE)
+        if not isinstance(entry, ShelfEntry):
+            super().paint(painter, option, index)
+            return
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(option.rect).adjusted(1, 1, -1, -7)
+        selected = bool(option.state & QStyle.State_Selected)
+        hover = bool(option.state & QStyle.State_MouseOver)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 10, 10)
+        painter.fillPath(path, QColor(theme.PANEL_3 if selected or hover else theme.PANEL_2))
+        painter.setPen(QPen(QColor(theme.CYAN if selected else theme.BORDER_STRONG), 1.6 if selected else 1))
+        painter.drawPath(path)
+
+        left = rect.left() + 12
+        width = rect.width() - 24
+        font = QFont(option.font)
+        font.setPointSizeF(9.5)
+        font.setWeight(QFont.DemiBold)
+        painter.setFont(font)
+        painter.setPen(QColor(theme.TEXT))
+        title_rect = QRectF(left, rect.top() + 8, width, 18)
+        painter.drawText(title_rect, Qt.AlignLeft | Qt.AlignVCenter,
+                         painter.fontMetrics().elidedText(entry.title, Qt.ElideRight, int(width)))
+        small = QFont(option.font)
+        small.setPointSizeF(8)
+        painter.setFont(small)
+        painter.setPen(QColor(theme.MUTED))
+        info = tr("card.free_short", free=entry.free) if entry.readable else tr("card.unreadable_short")
+        painter.drawText(QRectF(left, rect.top() + 27, width, 16), Qt.AlignLeft | Qt.AlignVCenter,
+                         f"{entry.file}  ·  {info}")
+
+        # 15 little blocks
+        gap = 2.0
+        seg_w = (width - gap * 14) / 15
+        top = rect.bottom() - 16
+        for i, used in enumerate(entry.used):
+            seg = QRectF(left + i * (seg_w + gap), top, seg_w, 7)
+            if not entry.readable:
+                colour = theme.DANGER
+            elif used:
+                colour = theme.CYAN if selected else theme.TEXT_2
+            else:
+                colour = theme.BORDER_STRONG
+            painter.fillRect(seg, QColor(colour))
+        painter.restore()

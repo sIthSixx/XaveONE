@@ -5,18 +5,19 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import traceback
 from datetime import datetime
 
-from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+from PySide6.QtCore import QLibraryInfo, QLocale, QTimer, QTranslator
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from .. import __version__
 from ..i18n import current_language, set_language, system_language, tr
 from ..services.config import load_settings
-from . import theme
+from . import icons, theme
 from .main_window import MainWindow, log_path
 
 
@@ -76,10 +77,23 @@ class _Translators:
             self.current = translator
 
 
+def _taskbar_identity() -> None:
+    """Group XaveONE under its own icon in the Windows taskbar (not Python's)."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("sIthSixx.XaveONE")
+        except Exception:
+            pass
+
+
 def main() -> int:
+    _taskbar_identity()
     app = QApplication(sys.argv)
     app.setApplicationName("XaveONE")
     app.setApplicationDisplayName("XaveONE")
+    app.setApplicationVersion(__version__)
+    app.setWindowIcon(icons.app_icon())
     app.setStyle("Fusion")
     app.setPalette(_dark_palette())
     app.setStyleSheet(theme.STYLE)
@@ -105,7 +119,11 @@ def main() -> int:
             old.close()
             old.deleteLater()
         else:
-            window.show()
+            screen = app.primaryScreen().availableGeometry()
+            if screen.width() < 1500 or screen.height() < 940:
+                window.showMaximized()  # small or scaled screens: use all of it
+            else:
+                window.show()
         state["window"] = window
 
     def relaunch() -> None:
@@ -118,9 +136,30 @@ def main() -> int:
     except Exception:
         text = traceback.format_exc()
         _log(text)
+        if os.environ.get("XAVEONE_SELFTEST"):
+            return 1
         QMessageBox.critical(None, "XaveONE", tr("app.crash", path=str(log_path())))
         return 1
+    if os.environ.get("XAVEONE_SELFTEST"):
+        # Used by the build: the window opened with everything loaded; close it.
+        # Also check the pieces a trimmed build could lose: SVG icons and HTTPS.
+        from PySide6.QtNetwork import QSslSocket
+        problems = []
+        if _blank(icons.pixmap("plus", "#ffffff")):
+            problems.append("svg")
+        if not QSslSocket.supportsSsl():
+            problems.append("tls")
+        if problems:
+            _log("selftest: " + ", ".join(sorted(set(problems))))
+            return 2
+        QTimer.singleShot(2500, app.quit)
     return app.exec()
+
+
+def _blank(pix) -> bool:
+    image = pix.toImage()
+    return all(image.pixelColor(x, y).alpha() == 0
+               for x in range(0, image.width(), 2) for y in range(0, image.height(), 2))
 
 
 if __name__ == "__main__":
