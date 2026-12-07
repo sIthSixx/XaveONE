@@ -182,3 +182,4 @@ cython_debug/
 # Notas locales que no se publican
 CLAUDE.md
 .claude/
+docs-local/
