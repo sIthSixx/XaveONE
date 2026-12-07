@@ -3,9 +3,10 @@ name: build-windows
 # Builds XaveONE.exe, the installer and the portable zip.
 # - Push to main or "Run workflow": test build, downloadable from the run page
 #   under "Artifacts" (nothing is published).
-# - Push of a tag vX.Y.Z: the same files are attached to a DRAFT release of that
-#   tag, which César publishes by hand after testing it. The tag must match
-#   __version__ in src/xaveone/__init__.py.
+# - Push of a tag vX.Y.Z: if there is no release for it yet, the same files are
+#   attached to a DRAFT release, which César publishes by hand after testing it.
+#   An existing release is never touched (its files are the tested ones).
+#   The tag must match __version__ in src/xaveone/__init__.py.
 on:
   push:
     branches: [main]
@@ -63,13 +64,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          gh release view $tag 2>$null
-          if ($LASTEXITCODE -ne 0) {
-            $notes = "docs/releases/$tag.md"
-            if (Test-Path $notes) {
-              gh release create $tag --draft --title "XaveONE $($tag.TrimStart('v'))" --notes-file $notes
-            } else {
-              gh release create $tag --draft --title "XaveONE $($tag.TrimStart('v'))" --generate-notes
-            }
+          gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) {
+            # The release already exists (published by hand with the files César
+            # tested): never replace them with a new build.
+            Write-Host "Release $tag already exists: its files are left as they are."
+            exit 0
           }
-          gh release upload $tag (Get-ChildItem Output/* | ForEach-Object FullName) --clobber
+          $notes = "docs/releases/$tag.md"
+          if (Test-Path $notes) {
+            gh release create $tag --draft --title "XaveONE $($tag.TrimStart('v'))" --notes-file $notes
+          } else {
+            gh release create $tag --draft --title "XaveONE $($tag.TrimStart('v'))" --generate-notes
+          }
+          gh release upload $tag (Get-ChildItem Output/* | ForEach-Object FullName)
