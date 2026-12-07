@@ -65,10 +65,10 @@ from ..services.transfer import (
     send_to_card_file,
 )
 from . import icons, theme
+from .card3d import Card3DView
 from .updater import RELEASES_PAGE, UpdateChecker, UpdateDownloader, install_dir, launch_installer
 from .widgets import (
     SHELF_ROLE,
-    AnimatedIcon,
     BlockGrid,
     CardRef,
     ElidedLabel,
@@ -430,6 +430,11 @@ class MainWindow(QMainWindow):
             action.setChecked(code == current_language())
             action.triggered.connect(lambda _checked=False, c=code: self._language_picked(c))
             group.addAction(action)
+        card_3d = QAction(tr("menu.card_3d"), menu)
+        card_3d.setCheckable(True)
+        card_3d.setChecked(self.settings.card_3d)
+        card_3d.toggled.connect(self._toggle_card_3d)
+        menu.addAction(card_3d)
         menu.addSeparator()
         check = menu.addAction(icons.icon("refresh", theme.TEXT_2), tr("update.check_now"))
         check.triggered.connect(self._check_updates_now)
@@ -618,8 +623,10 @@ class MainWindow(QMainWindow):
         layout = QHBoxLayout(box)
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(14)
-        self.detail_icon = AnimatedIcon(self.clock, 64)
-        layout.addWidget(self.detail_icon, 0, Qt.AlignTop)
+        self.detail_icon = Card3DView(self.clock, 96, 116)
+        self.detail_icon.set_animated(self.settings.card_3d)
+        self.detail_icon.setToolTip(tr("detail.card_3d.tip"))
+        layout.addWidget(self.detail_icon, 0, Qt.AlignVCenter)
         info = QVBoxLayout()
         info.setSpacing(6)
         self.detail_title = QLabel(tr("detail.empty"))
@@ -1430,6 +1437,11 @@ class MainWindow(QMainWindow):
         self._manual_check = True
         self.status(tr("update.checking"))
         self.updates.check()
+
+    def _toggle_card_3d(self, on: bool) -> None:
+        self.settings.card_3d = on
+        save_settings(self.settings)
+        self.detail_icon.set_animated(on)
 
     def _toggle_auto_updates(self, on: bool) -> None:
         self.settings.check_updates = on

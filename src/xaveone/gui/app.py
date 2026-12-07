@@ -149,6 +149,12 @@ def main() -> int:
             problems.append("svg")
         if not QSslSocket.supportsSsl():
             problems.append("tls")
+        from .card3d import MODEL_PATH
+        from .model3d import load_glb
+        try:
+            load_glb(MODEL_PATH)
+        except Exception:
+            problems.append("3d model")
         if problems:
             _log("selftest: " + ", ".join(sorted(set(problems))))
             return 2
