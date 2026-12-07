@@ -42,6 +42,8 @@ class TransferPlan:
     reuses_deleted: set[int] = field(default_factory=set)
     # cards on the device that could not be read and were left alone
     unreadable: list[int] = field(default_factory=list)
+    # saves that did not fit on the chosen card: (save, chosen card, card used)
+    moved: list[tuple[Save, int, int]] = field(default_factory=list)
 
     @property
     def cards_touched(self) -> list[int]:
@@ -56,7 +58,16 @@ def _overwrites_deleted(card: MemoryCard, save: Save) -> bool:
 def plan_transfer(device: MultiCardDevice, saves: list[Save],
                   preferred: int | None = None,
                   duplicate: Duplicate = Duplicate.SKIP) -> TransferPlan:
-    """Decide where each save goes without writing anything."""
+    """Decide where each save goes without writing anything.
+
+    With ``preferred`` (the card the user picked) every save goes to that card;
+    a save counts as a duplicate only if that same card already has it, so the
+    same game can live on several cards. A save that does not fit there goes to
+    the next card with room (never one that already has it) or to a new card.
+
+    Without ``preferred`` (automatic filling) a save already on any card is a
+    duplicate, and cards are filled in order before a new one is created.
+    """
     plan = TransferPlan()
     cards: dict[int, MemoryCard] = {}
     for shelf_card in device.cards():
@@ -68,33 +79,38 @@ def plan_transfer(device: MultiCardDevice, saves: list[Save],
             # Unreadable or unformatted card: never write into it.
             plan.unreadable.append(shelf_card.number)
     order = sorted(cards)
-    if preferred is not None and preferred in cards:
-        order.remove(preferred)
-        order.insert(0, preferred)
+    chosen = preferred if preferred is not None and preferred in cards else None
+    if chosen is not None:
+        order.remove(chosen)
+        order.insert(0, chosen)
     next_number = device.next_number()
 
     for save in saves:
         target: int | None = None
         replaces = False
-        for number in order:
+        # Where a copy with the same name counts: the chosen card, or all of them.
+        for number in ([chosen] if chosen is not None else order):
             existing = cards[number].find(save.filename)
-            if existing is not None:
-                if existing.save.same_content(save) or duplicate is Duplicate.SKIP:
-                    plan.skipped.append((save, number))
-                    target = -1
-                    break
-                try:
-                    cards[number].replace_save(save)
-                except CardFullError:
-                    # The new version does not fit where the old one is: keep the
-                    # old one and place the new one like any other save.
-                    break
-                target, replaces = number, True
+            if existing is None:
+                continue
+            if existing.save.same_content(save) or duplicate is Duplicate.SKIP:
+                plan.skipped.append((save, number))
+                target = -1
                 break
+            try:
+                cards[number].replace_save(save)
+            except CardFullError:
+                # The new version does not fit where the old one is: keep the
+                # old one and place the new one like any other save.
+                break
+            target, replaces = number, True
+            break
         if target == -1:
             continue
         if target is None:
             for number in order:
+                if number != chosen and cards[number].find(save.filename) is not None:
+                    continue  # never a second copy on a card that already has it
                 if cards[number].can_fit(save):
                     if _overwrites_deleted(cards[number], save):
                         plan.reuses_deleted.add(number)
@@ -109,6 +125,8 @@ def plan_transfer(device: MultiCardDevice, saves: list[Save],
             order.append(number)
             plan.new_cards.append(number)
             target = number
+        if chosen is not None and target != chosen:
+            plan.moved.append((save, chosen, target))
         plan.placements.append(Placement(save, target, replaces))
     return plan
 

@@ -12,6 +12,8 @@ from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -134,44 +136,97 @@ def _button(text: str, icon_name: str | None = None, object_name: str = "",
 
 
 class PlanDialog(QDialog):
-    """Shows what is about to be written, with every warning, before writing."""
+    """Shows what is about to be written, with every warning, before writing.
+
+    With ``targets`` it also lets the user pick the card to send to (and
+    whether to replace different versions); ``build(target, replace)`` gives
+    the text for each choice and the dialog redraws itself.
+    """
 
     def __init__(self, parent: QWidget, summary: str, lines: list[str],
-                 warnings: list[str]) -> None:
+                 warnings: list[str], targets: list[tuple[int, str]] | None = None,
+                 current: int | None = None, build=None) -> None:
         super().__init__(parent)
         self.setWindowTitle(tr("plan.title"))
         self.setMinimumWidth(560)
+        self._build = build
+        self.target = current
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(12)
         title = QLabel(tr("plan.title"))
         title.setObjectName("detailTitle")
         layout.addWidget(title)
-        text = QLabel(summary)
-        text.setWordWrap(True)
-        text.setObjectName("muted")
-        layout.addWidget(text)
-        listing = QListWidget()
-        for line in lines:
-            listing.addItem(line)
-        listing.setMinimumHeight(min(320, 40 + 30 * len(lines)))
-        layout.addWidget(listing)
-        for warning in warnings:
-            label = QLabel(warning)
-            label.setObjectName("warning")
-            label.setWordWrap(True)
-            layout.addWidget(label)
+        self.replace_box = QCheckBox(tr("plan.replace_box"))
+        self.replace_box.hide()
+        if targets:
+            row = QHBoxLayout()
+            label = QLabel(tr("plan.target"))
+            label.setObjectName("fieldName")
+            row.addWidget(label)
+            self.target_combo = QComboBox()
+            for number, text in targets:
+                self.target_combo.addItem(text, number)
+            index = self.target_combo.findData(current)
+            self.target_combo.setCurrentIndex(max(0, index))
+            self.target_combo.currentIndexChanged.connect(self._rebuild)
+            row.addWidget(self.target_combo, 1)
+            layout.addLayout(row)
+            self.replace_box.toggled.connect(self._rebuild)
+        self.summary = QLabel(summary)
+        self.summary.setWordWrap(True)
+        self.summary.setObjectName("muted")
+        layout.addWidget(self.summary)
+        self.listing = QListWidget()
+        layout.addWidget(self.listing)
+        layout.addWidget(self.replace_box)
+        self.warnings = QVBoxLayout()
+        self.warnings.setSpacing(8)
+        layout.addLayout(self.warnings)
         backup = QLabel(tr("plan.backup_note"))
         backup.setObjectName("hint")
         backup.setWordWrap(True)
         layout.addWidget(backup)
         buttons = QDialogButtonBox()
-        ok = buttons.addButton(tr("action.confirm"), QDialogButtonBox.AcceptRole)
-        ok.setObjectName("primary")
+        self.ok = buttons.addButton(tr("action.confirm"), QDialogButtonBox.AcceptRole)
+        self.ok.setObjectName("primary")
         buttons.addButton(tr("action.cancel"), QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        if build is not None:
+            self._rebuild()
+        else:
+            self._show(summary, lines, warnings, True, False)
+
+    @property
+    def replace(self) -> bool:
+        return self.replace_box.isChecked()
+
+    def _rebuild(self, *_args) -> None:
+        if hasattr(self, "target_combo"):
+            self.target = self.target_combo.currentData()
+        summary, lines, warnings, can_apply, has_different = self._build(self.target, self.replace)
+        self._show(summary, lines, warnings, can_apply, has_different)
+
+    def _show(self, summary: str, lines: list[str], warnings: list[str],
+              can_apply: bool, has_different: bool) -> None:
+        self.summary.setText(summary)
+        self.listing.clear()
+        for line in lines:
+            self.listing.addItem(line)
+        self.listing.setMinimumHeight(min(320, 40 + 30 * len(lines)))
+        while self.warnings.count():
+            widget = self.warnings.takeAt(0).widget()
+            if widget is not None:
+                widget.deleteLater()
+        for warning in warnings:
+            label = QLabel(warning)
+            label.setObjectName("warning")
+            label.setWordWrap(True)
+            self.warnings.addWidget(label)
+        self.replace_box.setVisible(has_different or self.replace)
+        self.ok.setEnabled(can_apply)
 
 
 class EjectWorker(QThread):
@@ -864,7 +919,10 @@ class MainWindow(QMainWindow):
         saves = _unique(self.active_tree().selected_saves())
         if saves:
             blocks = sum(s.block_count for s in saves)
-            self.console_summary.setText(tr("summary.selected", count=len(saves), blocks=blocks))
+            text = tr("summary.selected", count=len(saves), blocks=blocks)
+            if self.device is not None and self.card_number is not None:
+                text += "\n" + tr("summary.to_card", card=self._card_label(self.card_number))
+            self.console_summary.setText(text)
         else:
             self.console_summary.setText(tr("summary.pick_source"))
         on_card = [item for item in self.grid.selected() if not item.deleted]
@@ -1047,6 +1105,7 @@ class MainWindow(QMainWindow):
                 error = error_text(problem)
         self.grid.show_card(self.card, self.trash_btn.isChecked())
         self.trash_btn.setEnabled(self.card is not None)
+        self._update_summaries()
         if self.device is None:
             self.card_title.setText(tr("card.no_device_title"))
             self._hint(tr("card.no_device"))
@@ -1209,6 +1268,17 @@ class MainWindow(QMainWindow):
             return False
         return found is not None and not found.save.same_content(save)
 
+    def _target_choices(self) -> list[tuple[int, str]]:
+        choices = []
+        for shelf_card in self.device.cards() if self.device else []:
+            try:
+                free = self.device.load(shelf_card.number).free_blocks
+            except (OSError, XaveError):
+                continue
+            choices.append((shelf_card.number,
+                            tr("plan.target_item", card=self._card_label(shelf_card.number), free=free)))
+        return choices
+
     def send_to_console(self, saves: list[Save] | None = None) -> None:
         if self.device is None:
             self.info(tr("card.no_device"))
@@ -1217,26 +1287,43 @@ class MainWindow(QMainWindow):
         if not saves:
             self.info(tr("select.first"))
             return
-        try:
-            plan = plan_transfer(self.device, saves, preferred=self.card_number)
-            differing = [save for save, number in plan.skipped if self._differs_from_card(save, number)]
-            if differing and self.ask(tr("plan.replace_question")):
-                plan = plan_transfer(self.device, saves, preferred=self.card_number,
-                                     duplicate=Duplicate.REPLACE)
-            if not plan.placements:
-                self.info(tr("plan.nothing"))
-                return
-            warnings = [tr("plan.new_card", n=n) for n in plan.new_cards]
+        choices = self._target_choices()
+        target = self.card_number if any(n == self.card_number for n, _ in choices) else \
+            (choices[0][0] if choices else None)
+        plans: dict[tuple[int | None, bool], TransferPlan] = {}
+
+        def plan_for(number: int | None, replace: bool) -> TransferPlan:
+            key = (number, replace)
+            if key not in plans:
+                plans[key] = plan_transfer(self.device, saves, preferred=number,
+                                           duplicate=Duplicate.REPLACE if replace else Duplicate.SKIP)
+            return plans[key]
+
+        def build(number: int | None, replace: bool):
+            plan = plan_for(number, replace)
+            different = any(self._differs_from_card(save, n) for save, n in plan_for(number, False).skipped)
+            name = self._card_label(number) if number is not None else self._device_name()
+            if plan.placements:
+                summary = tr("plan.summary", count=len(plan.placements), target=name)
+            else:
+                summary = tr("plan.nothing_on", card=name)
+            warnings = [tr("plan.moved", save=save.title or save.filename, card=self._card_label(chosen),
+                           n=used) for save, chosen, used in plan.moved]
+            warnings += [tr("plan.new_card", n=n) for n in plan.new_cards]
             warnings += [tr("plan.reuses_deleted", n=n) for n in sorted(plan.reuses_deleted)]
             warnings += [tr("plan.unreadable", n=n) for n in plan.unreadable]
             regions = sorted({p.save.region for p in plan.placements if p.save.region})
             if regions:
                 names = ", ".join(tr(f"region.{r}") for r in regions)
                 warnings.append(tr("plan.regions", regions=names))
-            dialog = PlanDialog(self, tr("plan.summary", count=len(plan.placements),
-                                         target=self._device_name()),
-                                self._plan_lines(plan), warnings)
+            return summary, self._plan_lines(plan), warnings, bool(plan.placements), different
+
+        try:
+            dialog = PlanDialog(self, "", [], [], targets=choices, current=target, build=build)
             if dialog.exec() != QDialog.Accepted:
+                return
+            plan = plan_for(dialog.target, dialog.replace)
+            if not plan.placements:
                 return
             apply_transfer(self.device, plan, self.backups)
             self.collection.add_many([p.save for p in plan.placements])

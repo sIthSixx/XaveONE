@@ -72,3 +72,45 @@ def test_portable_data_dir(tmp_path, monkeypatch):
 
 def test_portable_data_dir_not_frozen():
     assert storage.portable_data_dir() is None
+
+
+def _shelf(tmp_path, *cards):
+    root = tmp_path / "sd"
+    root.mkdir()
+    for number, saves in enumerate(cards):
+        card = MemoryCard.blank()
+        for save in saves:
+            card.add_save(save)
+        (root / f"{number}.MCR").write_bytes(card.to_bytes())
+    return MultiCardDevice(root)
+
+
+def test_same_save_can_go_to_another_card(tmp_path):
+    save = make_save("BASLUS-00001GAME")
+    device = _shelf(tmp_path, [save], [])
+    plan = plan_transfer(device, [save], preferred=1)
+    assert [(p.card_number, p.replaces) for p in plan.placements] == [(1, False)]
+    assert plan.skipped == [] and plan.moved == []
+
+
+def test_duplicate_only_counts_on_the_chosen_card(tmp_path):
+    save = make_save("BASLUS-00001GAME")
+    device = _shelf(tmp_path, [], [save])
+    plan = plan_transfer(device, [save], preferred=1)
+    assert plan.placements == [] and plan.skipped == [(save, 1)]
+
+
+def test_automatic_filling_still_skips_saves_on_any_card(tmp_path):
+    save = make_save("BASLUS-00001GAME")
+    device = _shelf(tmp_path, [save], [])
+    plan = plan_transfer(device, [save])
+    assert plan.placements == [] and plan.skipped == [(save, 0)]
+
+
+def test_no_room_on_chosen_card_goes_elsewhere_but_not_where_it_already_is(tmp_path):
+    save = make_save("BASLUS-00001GAME", blocks=2)
+    full = make_save("BASLUS-00009FULL", blocks=15, fill=4)
+    device = _shelf(tmp_path, [save], [full], [])
+    plan = plan_transfer(device, [save], preferred=1)
+    assert [p.card_number for p in plan.placements] == [2]
+    assert plan.moved == [(save, 1, 2)]
